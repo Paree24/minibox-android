@@ -67,10 +67,12 @@ object Sound {
         else set(c.index, if (c.options.size > 1) i / (c.options.size - 1f) else 0f)
     }
 
-    /** The Wavetable's Randomize (scope: All, Oscillators, Filter & Env, Modulation, Dirt & Width). */
-    fun randomize(scope: Int) {
+    /** Randomize: the Wavetable's in a scope (All, Oscillators, Filter & Env, Modulation, Dirt & Width); −1, any device:
+     *  a new sound blended from two of its factory sounds of one family. */
+    fun randomize(scope: Int = -1) {
         App.call("randomize", "track" to App.focusTrack.intValue, "scope" to scope)
         refresh()
+        if (scope < 0) App.refresh()   // the preset's name shows on the rack
     }
 
     fun set(index: Int, value: Float) {

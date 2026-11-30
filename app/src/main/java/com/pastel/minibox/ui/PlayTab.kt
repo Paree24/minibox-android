@@ -82,7 +82,7 @@ fun PlayTab(openScale: () -> Unit, openArp: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         Pill("${keyName(project.scaleRoot)} ${project.scaleName}".take(10), caret = true, onClick = openScale)
                         Spacer(Modifier.width(8.dp))
-                        OctaveButton("Oct −", octaves[track] > -2) { App.setOctave(track, octaves[track] - 1) }
+                        OctaveButton("Oct −", baseOctave(info.type) + octaves[track] > 0) { App.setOctave(track, octaves[track] - 1) }
                         Spacer(Modifier.width(6.dp))
                         OctaveButton("Oct +", octaves[track] < 3) { App.setOctave(track, octaves[track] + 1) }
                     }

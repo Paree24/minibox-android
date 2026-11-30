@@ -11,8 +11,12 @@ fun keyName(pc: Int) = NOTE_NAMES[((pc % 12) + 12) % 12]
     Tom, Clap | Perc, Cymbal. Left thumb on kick and snare, right thumb on the hats and cymbal. */
 private val THUMB_ORDER = intArrayOf(36, 38, 42, 46, 45, 39, 37, 49)
 
-/** Base octave of a synth's pads (C2 for the basses, C3 for the rest), before the track's octave shift. */
-private fun baseOctave(type: String) = if (type == "mono" || type == "acid") 2 else 3
+/** The lowest note anywhere (C0: middle C is C4 = 60), as the core's Scales::kLowestNote. */
+const val LOWEST_NOTE = 12
+
+/** Base octave of a synth's pads (C2 for the basses, C3 for the rest), before the track's octave shift. The shift goes
+    down to octave 0 (C0) for every instrument. */
+fun baseOctave(type: String) = if (type == "mono" || type == "acid" || type == "wavetable") 2 else 3
 
 /** The in-scale pads: `count` (16, or 24 expanded) consecutive scale notes from the root, left to right and bottom to
     top, each once. */

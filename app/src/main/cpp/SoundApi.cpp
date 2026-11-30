@@ -284,9 +284,12 @@ juce::var MiniboxHost::soundCall (const juce::String& op, const juce::var& a, bo
         put (out, "selectionNames", selNames);
         return out;
     }
-    if (op == "randomize")   // the Wavetable: new settings at random (scope: WavetableDevice::randomizeScopes)
-    {
-        if (auto* w = dynamic_cast<WavetableDevice*> (d)) w->randomize (geti (a, "scope"), (uint32_t) juce::Random::getSystemRandom().nextInt());
+    if (op == "randomize")   // the Wavetable's, in a scope (WavetableDevice::randomizeScopes); scope −1 or another device:
+    {                         // a new sound blended from two of its factory sounds (presets::randomize)
+        const auto seed = (uint32_t) juce::Random::getSystemRandom().nextInt();
+        const int scope = geti (a, "scope", -1);
+        if (auto* w = dynamic_cast<WavetableDevice*> (d); w != nullptr && scope >= 0) w->randomize (scope, seed);
+        else if (d != nullptr) presets::randomize (*d, seed);
         return {};
     }
     if (op == "setParamId")   // a parameter by id, in its own units (the VA's engine switch)

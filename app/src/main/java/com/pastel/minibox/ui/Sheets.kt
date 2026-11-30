@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +49,41 @@ fun SheetTitle(title: String, sub: String = "") {
     Spacer(Modifier.height(16.dp))
 }
 
+/** The tempo as a number to type: tap it and the number pad opens on an empty field (the old tempo faint behind it),
+    so typing starts fresh; Done or leaving the field sets it (30-300, to a tenth). Left empty, or not a number, the
+    tempo stays as it was. */
+@Composable
+private fun BpmField(bpm: Double) {
+    val shown = "%.1f".format(bpm).removeSuffix(".0")
+    var editing by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    val manager = androidx.compose.ui.platform.LocalFocusManager.current
+    fun commit() {
+        if (!editing) return
+        text.replace(',', '.').toDoubleOrNull()?.let { App.cmd("set", "key" to "bpm", "value" to it.coerceIn(30.0, 300.0)) }
+        editing = false
+    }
+    val style = androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 44.sp, fontWeight = FontWeight.Black,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    androidx.compose.foundation.text.BasicTextField(
+        if (editing) text else shown, { if (editing) text = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) }, singleLine = true,
+        textStyle = style,
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(C.text),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { commit(); manager.clearFocus() }),
+        modifier = Modifier.width(170.dp).onFocusChanged { f ->
+            if (f.isFocused && !editing) { editing = true; text = "" } else if (!f.isFocused) commit()
+        },
+        decorationBox = { inner ->
+            Box(contentAlignment = Alignment.Center) {
+                if (editing && text.isEmpty()) Text(shown, style = style.copy(color = C.faint))
+                inner()
+            }
+        },
+    )
+}
+
 /** Tempo (mockup 12): −/+, TAP, time signature, swing, click, count-in. */
 @Composable
 fun TempoSheet() {
@@ -58,7 +94,7 @@ fun TempoSheet() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SquareButton("−") { App.cmd("set", "key" to "bpm", "value" to p.bpm - 1) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("%.1f".format(p.bpm), color = C.text, fontSize = 44.sp, fontWeight = FontWeight.Black)
+                BpmField(p.bpm)
                 SectionLabel("BPM")
             }
             SquareButton("+") { App.cmd("set", "key" to "bpm", "value" to p.bpm + 1) }
@@ -141,7 +177,7 @@ fun RecordSheet() {
         run {
             SectionLabel("Takes")
             Spacer(Modifier.height(8.dp))
-            ChoicePads(listOf("Extend", "Overdub"), if (p.overdub) 1 else 0, C.text, { App.cmd("set", "key" to "overdub", "value" to (it == 1)) })
+            ChoicePads(listOf("Overdub", "Extend"), if (p.overdub) 0 else 1, C.text, { App.cmd("set", "key" to "overdub", "value" to (it == 0)) })
             Spacer(Modifier.height(18.dp))
             SectionLabel("Quantize")
             Spacer(Modifier.height(8.dp))

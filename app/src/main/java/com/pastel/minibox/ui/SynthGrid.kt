@@ -62,7 +62,7 @@ private fun defaultOctave(seq: SeqData, step: Int, root: Int, iv: List<Int>): In
     if (s != null) seq.stepList[s]?.notes?.minOrNull()?.let { return placeOf(it, root, iv).octave }
     val track = App.focusTrack.intValue
     val type = App.rack.value.getOrNull(track)?.type ?: ""
-    return ((if (type == "mono" || type == "acid") 2 else 3) + (App.octave.value.getOrNull(track) ?: 0)).coerceIn(0, OCTAVES - 1)
+    return (baseOctave(type) + (App.octave.value.getOrNull(track) ?: 0)).coerceIn(0, OCTAVES - 1)
 }
 
 /**
@@ -72,7 +72,7 @@ private fun defaultOctave(seq: SeqData, step: Int, root: Int, iv: List<Int>): In
  * step's octave. Accent, Glide: tap or slide over the notes.
  */
 @Composable
-fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Unit) {
+fun SynthGrid(stepView: StepView, spb: Int, color: Color, mode: Int, openStep: (Int) -> Unit) {
     val seq by Seq.data
     val fast by App.fast
     val project by App.project
@@ -84,9 +84,8 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
     val openNow by rememberUpdatedState(openStep)
     val scaleNow by rememberUpdatedState(root to iv)
     val names = listOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
-    val first = bar * spb
-    // what each step in view holds: its places, its octave, its length; the steps a longer note still sounds over
-    val placesAt = (first until first + spb).associateWith { s -> seq.stepList[s]?.notes?.map { placeOf(it, root, iv) } ?: emptyList() }
+    // what each step holds: its places, its octave, its length; the steps a longer note still sounds over
+    val placesAt = seq.stepList.mapValues { (_, st) -> st.notes.map { placeOf(it, root, iv) } }
     fun heldBy(s: Int): Int? = seq.stepList.keys.filter { it < s }.firstOrNull { t -> t + lengthSteps(seq.stepList[t]!!.length) > s }
 
     Column(Modifier.fillMaxSize()) {
@@ -115,26 +114,31 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
         }
         Spacer(Modifier.height(4.dp))
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.surface).padding(vertical = 2.dp)
-            .pointerInput(bar, spb, mode) {
+            .stepScroll(stepView, spb, { seqNow.steps }, 30.dp)
+            .pointerInput(stepView, spb, mode) {
                 val labelW = 30.dp.toPx()
-                fun rowAt(y: Float) = (y / (size.height / spb.toFloat())).toInt().coerceIn(0, spb - 1)
+                fun stepAt(y: Float) = stepView.stepAt(y.coerceIn(0f, size.height - 1f), size.height / spb.toFloat(), seqNow.steps)
                 fun colAt(x: Float) = ((x - labelW) / ((size.width - labelW) / cols)).toInt()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     if (down.position.x < labelW) return@awaitEachGesture
                     val c0 = colAt(down.position.x).coerceIn(0, cols - 1)
-                    val s0 = first + rowAt(down.position.y)
+                    val s0 = stepAt(down.position.y)
+                    val first = kotlin.math.floor(stepView.top).toInt()   // the first step in view
                     if (s0 >= seqNow.steps) return@awaitEachGesture
                     val (rt, scale) = scaleNow
                     var moved = false
+                    var pan = false
                     val longPress = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             val e = awaitPointerEvent()
+                            if (scrolled(e.changes)) { pan = true; break }   // two fingers: the grid scrolls
                             val ch = e.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) break
                             if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) { moved = true; break }
                         }
                     } == null
+                    if (pan) { do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed }); return@awaitEachGesture }
                     if (longPress && !moved) {   // held still: the step's sheet (velocity, chance, ratchet, locks …)
                         if (seqNow.stepList[s0] != null) openNow(s0)
                         do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
@@ -151,10 +155,13 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
                             val there = st0?.notes?.any { placeOf(it, rt, scale).degree == c0 } == true
                             strokeOn = !there
                         }
-                        1 -> {   // the note this column's stroke stretches: at or above the finger
+                        1 -> {   // the note this column's stroke stretches: at or above the finger, or one from an
+                            // earlier page that reaches this one (a note carries on over the bar line)
                             strokeOn = true
-                            lengthFrom = seqNow.stepList.keys.filter { it <= s0 && it >= first }
-                                .filter { t -> seqNow.stepList[t]!!.notes.any { placeOf(it, rt, scale).degree == c0 } }.maxOrNull() ?: -1
+                            fun inColumn(t: Int) = seqNow.stepList[t]!!.notes.any { placeOf(it, rt, scale).degree == c0 }
+                            lengthFrom = seqNow.stepList.keys.filter { it <= s0 && it >= first }.filter(::inColumn).maxOrNull()
+                                ?: seqNow.stepList.keys.filter { it < first && inColumn(it) }.maxOrNull()
+                                    ?.takeIf { t -> t + lengthSteps(seqNow.stepList[t]!!.length) >= first } ?: -1
                         }
                         3 -> strokeOn = !(st0?.accent ?: false)
                         4 -> strokeOn = !(st0?.slide ?: false)
@@ -179,26 +186,23 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
+                        if (!ch.pressed || scrolled(e.changes)) break
                         ch.consume()
-                        val s = first + rowAt(ch.position.y)   // the column stays the one the stroke started in
+                        val s = stepAt(ch.position.y)   // the column stays the one the stroke started in
                         if (s != lastRow) { lastRow = s; apply(s) }
                     }
                 }
             }) {
-            Column(Modifier.fillMaxSize()) {
-                for (i in 0 until spb) {
-                    val s = first + i
-                    if (s >= seq.steps) { Spacer(Modifier.weight(1f)); continue }
+            StepRows(stepView, spb, seq.steps) { s ->
                     val st = seq.stepList[s]
                     val places = placesAt[s] ?: emptyList()
                     val held = if (st == null) heldBy(s) else null
                     val heldPlaces = held?.let { t -> seq.stepList[t]!!.notes.map { placeOf(it, root, iv) } } ?: emptyList()
                     val playing = fast.playing && fast.step == s && fast.activePattern == fast.focusPattern
-                    Row(Modifier.weight(1f).fillMaxWidth().background(if ((i / 4) % 2 == 1) Color(0xFF23262D) else Color.Transparent)
+                    Row(Modifier.fillMaxSize().background(if ((s / 4) % 2 == 1) Color(0xFF23262D) else Color.Transparent)
                         .then(if (playing) Modifier.border(1.5.dp, C.pattern, RoundedCornerShape(8.dp)) else Modifier),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("${s + 1}", color = if (i % 4 == 0) C.quiet else C.faint, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        Text("${s + 1}", color = if (s % 4 == 0) C.quiet else C.faint, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(30.dp).padding(start = 6.dp))
                         for (c in 0 until cols) {
                             val lit: Float = when {
@@ -231,7 +235,6 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
                         }
                     }
                 }
-            }
             // over the cells: accent dots and glides (Notes, Glide), the length of each note (Length)
             if (!octaveMode && mode != 5) Canvas(Modifier.fillMaxSize()) {
                 val labelW = 30.dp.toPx()
@@ -239,18 +242,20 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
                 val cw = (size.width - labelW) / cols
                 val inset = 3.dp.toPx()
                 fun cellX(c: Int) = labelW + c * cw + inset
-                fun cellY(i: Int) = i * rh + inset
+                fun cellY(i: Float) = i * rh + inset
+                val top = stepView.top   // read while drawing: a scroll redraws, nothing recomposes
                 val keys = seq.stepList.keys.sorted()
                 for (s in keys) {
-                    val i = s - first
-                    if (i < 0 || i >= spb) continue
+                    val i = s - top
+                    val len0 = lengthSteps(seq.stepList[s]!!.length)
+                    if (i + len0 < 0f || i > spb) continue   // a note from above still shows its end
                     val st = seq.stepList[s]!!
                     val ps = st.notes.map { placeOf(it, root, iv) }
                     val lowest = ps.minByOrNull { it.octave * 100 + it.degree } ?: continue
                     val len = lengthSteps(st.length)
                     val x = cellX(lowest.degree)
                     val w = cw - 2 * inset
-                    val bottom = (i + len).coerceAtMost(spb) * rh - inset
+                    val bottom = (i + len) * rh - inset
                     if (mode == 1) {   // the grip at the note's end, and its length in steps
                         drawLine(C.bg.copy(alpha = 0.8f), Offset(x + w / 2 - 8.dp.toPx(), bottom - 6.dp.toPx()), Offset(x + w / 2 + 8.dp.toPx(), bottom - 6.dp.toPx()),
                             3.dp.toPx(), StrokeCap.Round)
@@ -262,11 +267,11 @@ fun SynthGrid(bar: Int, spb: Int, color: Color, mode: Int, openStep: (Int) -> Un
                         val mark = Path().apply { moveTo(gx, gy + 4.dp.toPx()); quadraticTo(gx + 5.dp.toPx(), gy - 5.dp.toPx(), gx + 11.dp.toPx(), gy - 5.dp.toPx()) }
                         drawPath(mark, C.bg, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
                         val nxt = keys.firstOrNull { it > s }
-                        if (nxt != null && nxt - first < spb) {
+                        if (nxt != null) {
                             val np = seq.stepList[nxt]!!.notes.map { placeOf(it, root, iv) }.minByOrNull { it.octave * 100 + it.degree }
                             if (np != null) {
                                 val x1 = x + w / 2; val y1 = bottom
-                                val x2 = cellX(np.degree) + w / 2; val y2 = cellY(nxt - first)
+                                val x2 = cellX(np.degree) + w / 2; val y2 = cellY(nxt - top)
                                 val p = Path().apply { moveTo(x1, y1); cubicTo(x1, (y1 + y2) / 2, x2, (y1 + y2) / 2, x2, y2) }
                                 drawPath(p, color.copy(alpha = 0.9f), style = Stroke((if (mode == 4) 2.4f else 2f) * density, cap = StrokeCap.Round))
                             }

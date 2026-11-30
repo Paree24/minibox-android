@@ -273,9 +273,13 @@ fun SectionVisual(v: Visual, color: Color, modifier: Modifier = Modifier.fillMax
                 val lit = e.floats("lit")
                 val pos = e.optDouble("pos", 0.0).toFloat()
                 val n = frames?.length() ?: 0
-                val dx = size.width * 0.2f / max(1, n); val dy = size.height * 0.4f / max(1, n)
-                val fw = size.width * 0.72f; val fh = size.height * 0.36f
-                val x0 = 18.dp.toPx(); val y0 = size.height - fh / 2 - 22.dp.toPx()
+                // the stack fits whatever height the card leaves it (Osc B's extra row made it short, and the back frames
+                // ran off the top): the frames between a small top margin and just above the position bar
+                val bottom = size.height - 22.dp.toPx(); val avail = max(1f, bottom - 6.dp.toPx())
+                val fh = avail * 0.5f; val depth = avail - fh
+                val dx = size.width * 0.2f / max(1, n); val dy = depth / max(1, n - 1)
+                val fw = size.width * 0.72f
+                val x0 = 18.dp.toPx(); val y0 = bottom - fh / 2
                 fun path(pts: FloatArray, kx: Float, ky: Float) = pts.indices.map { i -> Offset(kx + fw * i / (pts.size - 1f), ky - pts[i] * fh * 0.5f) }
                 for (k in n - 1 downTo 0) {
                     val a = frames!!.getJSONArray(k)

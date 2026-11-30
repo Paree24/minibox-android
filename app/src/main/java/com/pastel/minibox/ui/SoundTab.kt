@@ -110,6 +110,12 @@ fun SoundTab(openPresets: () -> Unit) {
                     }
                 }
             }
+            else {
+                // Randomize: a new sound in the instrument's style (two of its sounds of one family, blended)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.size(40.dp).clip(CircleShape).background(C.control).clickable { Sound.randomize() },
+                    contentAlignment = Alignment.Center) { Dice(color) }
+            }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(40.dp).clip(CircleShape).background(C.control).clickable(onClick = openPresets), contentAlignment = Alignment.Center) {
                 Text("⋯", color = C.quiet, fontSize = 18.sp, fontWeight = FontWeight.Black)

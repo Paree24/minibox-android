@@ -63,7 +63,7 @@ fun SeqTab(openStep: (step: Int, lane: Int) -> Unit, openArp: () -> Unit = {}) {
     val seq by Seq.data
     val rack by App.rack
     var view by remember { mutableIntStateOf(0) }          // 0 Steps, 1 Roll
-    var pickedBar by remember { mutableIntStateOf(0) }
+    val stepView = remember(track) { StepView() }   // the step editors' scroll (the roll keeps its own)
     var part by remember { mutableIntStateOf(0) }
     val color = C.track(track)
 
@@ -76,17 +76,30 @@ fun SeqTab(openStep: (step: Int, lane: Int) -> Unit, openArp: () -> Unit = {}) {
         return
     }
     val barSteps = seq.stepsPerBar.coerceAtLeast(1)
-    // the step editors show up to 16 steps (1/32: half a bar a page, so nothing scrolls); the roll shows bars
+    // the step editors show 16 steps at a time (1/32: half a bar) and scroll through the pattern as the roll does;
+    // ‹ › jump a page. The view never follows the playhead: it stays where it was put, so a tap lands where the finger is
     val spb = minOf(barSteps, 16)
-    val pages = ((seq.bars * barSteps + spb - 1) / spb).coerceAtLeast(1)
+    val pageCount = ((seq.bars * barSteps + spb - 1) / spb).coerceAtLeast(1)
     val roll = !seq.drum && (view == 1 || seq.pianoRoll)
-    val perPage = if (roll) barSteps else spb
-    val pageCount = if (roll) seq.bars else pages
-    // the view never follows the playhead: it stays where it was put, so a tap lands where the finger is
-    val bar = pickedBar.coerceIn(0, pageCount - 1)
+    stepView.clamp(spb, seq.steps)
+    val bar by remember(stepView, spb) { androidx.compose.runtime.derivedStateOf { (stepView.top / spb).roundToInt() } }
+    fun toPage(p: Int) { stepView.top = (p.coerceIn(0, pageCount - 1) * spb).toFloat(); stepView.clamp(spb, seq.steps) }
     var lengthMenu by remember { mutableStateOf(false) }
     var velPage by remember { mutableStateOf(false) }
     var gridMode by remember { mutableIntStateOf(0) }   // synth steps: Notes, Length, Octave, Accent, Glide, Vel
+    var dropMoves by remember { mutableStateOf(false) }   // Steps asked for on a clip whose recorded moves steps can't hold
+    if (dropMoves) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { dropMoves = false },
+        containerColor = C.surface,
+        title = { Text("Recorded moves", color = C.text, fontWeight = FontWeight.Black) },
+        text = { Text("This clip also holds moves recorded with it (${seq.moves.joinToString()}). Steps can't hold them: " +
+            "switching to steps drops them (undo brings them back).", color = C.quiet) },
+        confirmButton = { Pill("Drop them, show steps", on = true, color = color) {
+            dropMoves = false
+            if (org.json.JSONObject(Seq.edit("toSteps", "dropMoves" to true).ifEmpty { "{}" }).optBoolean("ok")) view = 0
+        } },
+        dismissButton = { Pill("Keep the roll") { dropMoves = false } },
+    )
 
     // layout C on trial: the roll over everything, with its own slim bar
     if (roll && RollUi.focus.value) {
@@ -120,6 +133,7 @@ fun SeqTab(openStep: (step: Int, lane: Int) -> Unit, openArp: () -> Unit = {}) {
                     if (it == 0 && seq.pianoRoll) {
                         val r = org.json.JSONObject(Seq.edit("toSteps").ifEmpty { "{}" })
                         if (r.optBoolean("ok")) view = 0
+                        else if (seq.moves.isNotEmpty() && !r.optBoolean("moves", true)) dropMoves = true   // only the moves are in the way
                         else android.widget.Toast.makeText(context, "Can't show as steps: " + r.optString("why"), android.widget.Toast.LENGTH_LONG).show()
                     } else view = it
                 }, Modifier.width(96.dp))
@@ -127,13 +141,13 @@ fun SeqTab(openStep: (step: Int, lane: Int) -> Unit, openArp: () -> Unit = {}) {
             }
             // the bar in view: ‹ 2 / 4 › (the roll scrolls and zooms by itself)
             if (!roll) Row(Modifier.height(34.dp).clip(CircleShape).background(C.control), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(26.dp, 34.dp).clickable(enabled = bar > 0) { pickedBar = bar - 1 }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(26.dp, 34.dp).clickable(enabled = bar > 0) { toPage(bar - 1) }, contentAlignment = Alignment.Center) {
                     Text("‹", color = if (bar > 0) C.text else C.faint, fontSize = 16.sp, fontWeight = FontWeight.Black)
                 }
                 // 1/32 steps: "1a" and "1b" are the halves of bar 1
                 val half = !roll && barSteps > spb
                 Text(if (half) "${bar / 2 + 1}${"ab"[bar % 2]}/${seq.bars}" else "${bar + 1}/$pageCount", color = C.pattern, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                Box(Modifier.size(26.dp, 34.dp).clickable(enabled = bar < pageCount - 1) { pickedBar = bar + 1 }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(26.dp, 34.dp).clickable(enabled = bar < pageCount - 1) { toPage(bar + 1) }, contentAlignment = Alignment.Center) {
                     Text("›", color = if (bar < pageCount - 1) C.text else C.faint, fontSize = 16.sp, fontWeight = FontWeight.Black)
                 }
             }
@@ -150,7 +164,7 @@ fun SeqTab(openStep: (step: Int, lane: Int) -> Unit, openArp: () -> Unit = {}) {
                     HorizontalDivider(color = C.divider)
                     RES_NAMES.forEachIndexed { i, r ->
                         DropdownMenuItem(text = { Text("Steps $r", color = if (i == seq.stepRes) C.pattern else C.text, fontWeight = FontWeight.Bold) },
-                            onClick = { lengthMenu = false; pickedBar = 0; Seq.edit("setRes", "res" to i) })
+                            onClick = { lengthMenu = false; stepView.top = 0f; Seq.edit("setRes", "res" to i) })
                     }
                     HorizontalDivider(color = C.divider)
                     // this track's notes in this pattern, gone (undo brings them back)
@@ -178,10 +192,10 @@ fun SeqTab(openStep: (step: Int, lane: Int) -> Unit, openArp: () -> Unit = {}) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
             when {
                 roll -> PianoRoll(color, openArp = openArp)
-                seq.drum && velPage -> StepVelocity(bar, spb, color, true, part) { part = it }
-                seq.drum -> DrumEditor(bar, spb, part, color, { part = it }, { s -> openStep(s, part) })
-                gridMode == 5 -> StepVelocity(bar, spb, color, false, part) { part = it }
-                else -> SynthGrid(bar, spb, color, gridMode) { s -> openStep(s, -1) }
+                seq.drum && velPage -> StepVelocity(stepView, spb, color, true, part) { part = it }
+                seq.drum -> DrumEditor(stepView, spb, part, color, { part = it }, { s -> openStep(s, part) })
+                gridMode == 5 -> StepVelocity(stepView, spb, color, false, part) { part = it }
+                else -> SynthGrid(stepView, spb, color, gridMode) { s -> openStep(s, -1) }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -211,7 +225,7 @@ private fun PartChips(part: Int, color: Color, onPart: (Int) -> Unit) {
     drag along it to set the velocity. Drums: the part chosen above. Randomize ±N % moves every step of the pattern
     (that part's, for drums) up to that much up or down, as one undo step. */
 @Composable
-private fun StepVelocity(bar: Int, spb: Int, color: Color, drum: Boolean, part: Int, onPart: (Int) -> Unit) {
+private fun StepVelocity(stepView: StepView, spb: Int, color: Color, drum: Boolean, part: Int, onPart: (Int) -> Unit) {
     val seq by Seq.data
     val fast by App.fast
     var amount by remember { mutableIntStateOf(1) }
@@ -239,16 +253,16 @@ private fun StepVelocity(bar: Int, spb: Int, color: Color, drum: Boolean, part: 
             }
         }
         Spacer(Modifier.height(6.dp))
-        Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.surface).padding(vertical = 2.dp)) {
-            for (i in 0 until spb) {
-                val s = bar * spb + i
-                if (s >= seq.steps) { Spacer(Modifier.weight(1f)); continue }
+        val stepsNow by rememberUpdatedState(seq.steps)
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.surface).padding(vertical = 2.dp)
+            .stepScroll(stepView, spb, { stepsNow }, 34.dp)) {
+            StepRows(stepView, spb, seq.steps) { s ->
                 val v = velOf(s)
                 val playing = fast.playing && fast.step == s && fast.activePattern == fast.focusPattern
-                Row(Modifier.weight(1f).fillMaxWidth().background(if ((i / 4) % 2 == 1) Color(0xFF23262D) else Color.Transparent)
+                Row(Modifier.fillMaxSize().background(if ((s / 4) % 2 == 1) Color(0xFF23262D) else Color.Transparent)
                     .then(if (playing) Modifier.border(1.5.dp, C.pattern, RoundedCornerShape(8.dp)) else Modifier).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s + 1}", color = if (i % 4 == 0) C.quiet else C.faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp))
+                    Text("${s + 1}", color = if (s % 4 == 0) C.quiet else C.faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp))
                     if (v != null) {
                         VelBar(v / 127f, color, Modifier.weight(1f).fillMaxHeight()) { set(s, it) }
                         Text("$v", color = C.quiet, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(32.dp),
@@ -275,6 +289,7 @@ private fun VelBar(value: Float, color: Color, modifier: Modifier, onCommit: (Fl
                 while (true) {
                     val e = awaitPointerEvent()
                     val c = e.changes.firstOrNull { it.id == d.id } ?: break
+                    if (scrolled(e.changes)) { drag = -1f; break }   // a second finger: the page scrolls instead
                     if (!c.pressed) break
                     c.consume()
                     drag = (c.position.x / size.width).coerceIn(0.01f, 1f)
@@ -293,7 +308,7 @@ private fun VelBar(value: Float, color: Color, modifier: Modifier, onCommit: (Fl
 /** Drum steps as rows, the 8 parts as columns (mockup 05). Tap a cell, long-press for its settings. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DrumEditor(bar: Int, spb: Int, part: Int, color: Color, onPart: (Int) -> Unit, openStep: (Int) -> Unit) {
+private fun DrumEditor(stepView: StepView, spb: Int, part: Int, color: Color, onPart: (Int) -> Unit, openStep: (Int) -> Unit) {
     val seq by Seq.data
     val fast by App.fast
     val rack by App.rack
@@ -313,16 +328,17 @@ private fun DrumEditor(bar: Int, spb: Int, part: Int, color: Color, onPart: (Int
         val seqNow by rememberUpdatedState(seq)
         val partNow by rememberUpdatedState(onPart)
         val openNow by rememberUpdatedState(openStep)
-        Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.surface).padding(vertical = 2.dp)
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.surface).padding(vertical = 2.dp)
+            .stepScroll(stepView, spb, { seqNow.steps }, 30.dp)
             // one gesture for the whole grid: a tap toggles a cell, a long-press opens its step, a slide paints the cells
             // it passes (from an empty one) or erases them (from a filled one), in the part it started on
-            .pointerInput(bar, spb) {
+            .pointerInput(stepView, spb) {
                 val labelW = 30.dp.toPx()
+                fun rowH() = size.height / spb.toFloat()
                 fun cellAt(o: Offset): Pair<Int, Int>? {
-                    val row = (o.y / (size.height / spb.toFloat())).toInt()
                     val col = ((o.x - labelW) / ((size.width - labelW) / 8f)).toInt()
-                    if (o.x < labelW || row !in 0 until spb || col !in 0..7) return null
-                    val s = bar * spb + row
+                    if (o.x < labelW || o.y < 0f || o.y >= size.height || col !in 0..7) return null
+                    val s = stepView.stepAt(o.y, rowH(), seqNow.steps)
                     return if (s < seqNow.steps) s to col else null
                 }
                 awaitEachGesture {
@@ -336,14 +352,17 @@ private fun DrumEditor(bar: Int, spb: Int, part: Int, color: Color, onPart: (Int
                         if (!done.add(s)) return
                         Seq.edit("laneToggle", "lane" to c0, "step" to s, "on" to paint, "more" to (done.size > 1))
                     }
+                    var pan = false
                     val longPress = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             val e = awaitPointerEvent()
+                            if (scrolled(e.changes)) { pan = true; break }
                             val ch = e.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) break
                             if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) { moved = true; break }
                         }
                     } == null
+                    if (pan) { do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed }); return@awaitEachGesture }
                     if (longPress && !moved) {   // held still: the step's sheet (a filled cell)
                         partNow(c0)
                         if (seqNow.lanes.getOrNull(c0)?.get(s0) != null) openNow(s0)
@@ -356,25 +375,22 @@ private fun DrumEditor(bar: Int, spb: Int, part: Int, color: Color, onPart: (Int
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
+                        if (!ch.pressed || scrolled(e.changes)) break
                         ch.consume()
                         // the column stays the one the stroke started in; the row follows the finger
-                        val row = (ch.position.y / (size.height / spb.toFloat())).toInt().coerceIn(0, spb - 1)
-                        val s = bar * spb + row
+                        val s = stepView.stepAt(ch.position.y.coerceIn(0f, size.height - 1f), rowH(), seqNow.steps)
                         if (s < seqNow.steps) apply(s)
                     }
                 }
             }) {
-            for (i in 0 until spb) {
-                val s = bar * spb + i
-                if (s >= seq.steps) { Spacer(Modifier.weight(1f)); continue }
+            StepRows(stepView, spb, seq.steps) { s ->
                 val playing = fast.playing && fast.step == s && fast.activePattern == fast.focusPattern
                 Row(
-                    Modifier.weight(1f).fillMaxWidth().background(if ((i / 4) % 2 == 1) Color(0xFF23262D) else Color.Transparent)
+                    Modifier.fillMaxSize().background(if ((s / 4) % 2 == 1) Color(0xFF23262D) else Color.Transparent)
                         .then(if (playing) Modifier.border(1.5.dp, C.pattern, RoundedCornerShape(8.dp)) else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("${s + 1}", color = if (i % 4 == 0) C.quiet else C.faint, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    Text("${s + 1}", color = if (s % 4 == 0) C.quiet else C.faint, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.width(30.dp).padding(start = 6.dp))
                     for (c in 0 until 8) {
                         val cell = seq.lanes.getOrNull(c)?.get(s)

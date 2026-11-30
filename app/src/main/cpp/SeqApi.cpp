@@ -70,6 +70,22 @@ juce::var MiniboxHost::seqCall (const juce::String& op, const juce::var& a, bool
         put (o, "stepsPerBar", p.stepsPerBar (pat)); put (o, "steps", total); put (o, "stepRes", pt.stepRes);
         put (o, "loopOn", pt.loopOn); put (o, "loopStart", pt.loopStart); put (o, "loopEnd", pt.loopEnd);
         put (o, "stepTicks", stepT); put (o, "pianoRoll", tr.pianoRoll); put (o, "arp", tr.arp);
+        // the clip's recorded moves (controller lanes): the phone shows that they are there, and clears them
+        {
+            juce::StringArray moves;
+            for (const auto& c : tr.cc)
+            {
+                juce::String n = c.lane >= 100 && c.lane < 108
+                    ? "Macro " + (dev != nullptr && dev->macros()[(size_t) (c.lane - 100)].name.isNotEmpty() ? dev->macros()[(size_t) (c.lane - 100)].name
+                                                                                                         : juce::String (c.lane - 99))
+                    : c.lane == DeviceProcessor::kBend ? "Pitch bend" : c.lane == DeviceProcessor::kModWheel ? "Mod wheel"
+                    : c.lane == DeviceProcessor::kExpression ? "Expression" : c.lane == DeviceProcessor::kPressure ? "Pressure"
+                    : "CC " + juce::String (c.lane);
+                moves.addIfNotAlreadyThere (n);
+            }
+            juce::Array<juce::var> mv; for (auto& m : moves) mv.add (m);
+            put (o, "moves", mv);
+        }
         put (o, "canUndo", ! undoStack.empty()); put (o, "canRedo", ! redoStack.empty());
         const bool drum = dev != nullptr && dev->laneCount() > 0;
         put (o, "drum", drum);
@@ -342,14 +358,24 @@ juce::var MiniboxHost::seqCall (const juce::String& op, const juce::var& a, bool
         auto* o = new juce::DynamicObject();
         juce::var res (o);
         if (! tr.pianoRoll) { o->setProperty ("ok", true); return res; }
+        const bool drop = (bool) a.getProperty ("dropMoves", false);   // the recorded moves go too (steps can't hold them)
         auto copy = tr;
+        if (drop) copy.cc.clear();
         const auto why = copy.convertToSteps (stepT, total);
         o->setProperty ("ok", why.isEmpty());
-        if (why.isNotEmpty()) { o->setProperty ("why", why); return res; }
+        if (why.isNotEmpty()) { o->setProperty ("why", why); o->setProperty ("moves", ! copy.cc.empty()); return res; }
         snapshot (pat);
         const Engine::ScopedEdit edit (engine);
+        if (drop) tr.cc.clear();
         tr.convertToSteps (stepT, total);
         return res;
+    }
+    if (op == "clearMoves")   // the clip's recorded moves (every controller lane), undoable
+    {
+        snapshot (pat);
+        const Engine::ScopedEdit edit (engine);
+        tr.cc.clear();
+        return {};
     }
     // recorded automation of a control: {"macro": m} (Play's knobs) or {"param": i} (Sound's); "clear" removes it
     if (op == "automation")

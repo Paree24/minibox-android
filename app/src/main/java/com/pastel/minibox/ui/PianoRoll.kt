@@ -168,7 +168,7 @@ fun PianoRoll(color: Color, openArp: () -> Unit = {}, focusBar: (@Composable () 
     var cursor by remember(track) { mutableIntStateOf(0) }   // where Paste puts the notes: tap the time ruler
     val view = remember(track) { RollView() }
     val rowNotes = remember(project.scaleRoot, project.scaleIntervals) {
-        (0..127).filter { ((it - project.scaleRoot) % 12 + 12) % 12 in project.scaleIntervals }.ifEmpty { (0..127).toList() }
+        (LOWEST_NOTE..127).filter { ((it - project.scaleRoot) % 12 + 12) % 12 in project.scaleIntervals }.ifEmpty { (LOWEST_NOTE..127).toList() }
     }
     val stepT = seq.stepTicks
     val barTicks = seq.stepsPerBar * stepT
@@ -359,7 +359,7 @@ fun PianoRoll(color: Color, openArp: () -> Unit = {}, focusBar: (@Composable () 
                             kind == 0 -> {   // a tap on empty space: a note there
                                 val start = snapTo(g0.tickAt(g0.time(p0))).coerceIn(0, totalNow - 1)
                                 val len = if (lastLength > 0) lastLength else snapTicks().coerceAtLeast(stepNow)
-                                val note = noteAt(g0, p0).coerceIn(0, 127)
+                                val note = noteAt(g0, p0).coerceIn(LOWEST_NOTE, 127)
                                 audition(track, note)
                                 val id = Seq.edit("clipAdd", "start" to start, "length" to len, "note" to note, "velocity" to 100).trim().toIntOrNull()
                                 if (id != null) { lastTapId = id; lastTapAt = down.uptimeMillis }
@@ -392,7 +392,7 @@ fun PianoRoll(color: Color, openArp: () -> Unit = {}, focusBar: (@Composable () 
                             }
                             h == null -> {   // drag on empty space: a note as long as the drag (a pinch cancels it)
                                 val start = snapTo(g0.tickAt(g0.time(p0))).coerceIn(0, totalNow - 1)
-                                val note = noteAt(g0, p0).coerceIn(0, 127)
+                                val note = noteAt(g0, p0).coerceIn(LOWEST_NOTE, 127)
                                 val ok = follow { p -> previews = listOf(Preview(-1, start, max(snapTicks(), snapTo(g0.tickAt(g0.time(p))) - start), note, 100)) }
                                 val p = previews.firstOrNull()
                                 previews = emptyList()
@@ -527,6 +527,21 @@ fun PianoRoll(color: Color, openArp: () -> Unit = {}, focusBar: (@Composable () 
             Segmented(listOf("Notes", "Velocity"), tab, C.text, { tab = it }, Modifier.weight(1f), height = 32.dp)
             Spacer(Modifier.width(6.dp))
             Pill(SNAPS[snap].first, caret = true) { snap = (snap + 1) % SNAPS.size }
+            // moves recorded with the clip (macros, bend …): not drawn here, but they play; a tap names and clears them
+            if (seq.moves.isNotEmpty()) {
+                var movesMenu by remember { mutableStateOf(false) }
+                Spacer(Modifier.width(6.dp))
+                Box {
+                    Pill("Moves", caret = true) { movesMenu = true }
+                    androidx.compose.material3.DropdownMenu(movesMenu, { movesMenu = false }, containerColor = C.surface) {
+                        seq.moves.forEach { m -> androidx.compose.material3.DropdownMenuItem(text = { Text(m, color = C.quiet, fontWeight = FontWeight.Bold) },
+                            onClick = {}, enabled = false) }
+                        androidx.compose.material3.HorizontalDivider(color = C.divider)
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Clear the moves", color = C.record, fontWeight = FontWeight.Bold) },
+                            onClick = { movesMenu = false; Seq.edit("clearMoves") })
+                    }
+                }
+            }
             if (focusBar == null) {   // full screen: the roll over everything (the bar above takes it back)
                 Spacer(Modifier.width(6.dp))
                 ExpandButton { RollUi.focus.value = true }

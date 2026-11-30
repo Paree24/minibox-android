@@ -143,7 +143,7 @@ object App {
     fun autosave(context: android.content.Context) { call("autosave") }
 
     fun setOctave(track: Int, oct: Int) {
-        octave.value = octave.value.toMutableList().also { it[track] = oct.coerceIn(-2, 3) }
+        octave.value = octave.value.toMutableList().also { it[track] = oct.coerceIn(-3, 3) }
     }
 
     private fun parseProject(o: JSONObject): ProjectInfo {
